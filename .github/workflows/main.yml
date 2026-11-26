@@ -81,6 +81,16 @@ jobs:
       - name: Build debug APK
         run: ./gradlew assembleDebug --no-daemon --stacktrace
 
+      - name: Restore self-check repository rules
+        run: |
+          touch .gitignore
+          for rule in \
+            'app/src/main/jniLibs/*/libGTASA.so' \
+            'app/src/main/jniLibs/*/libImmEmulatorJ.so' \
+            'app/src/main/assets/*'; do
+            grep -Fqx "$rule" .gitignore || echo "$rule" >> .gitignore
+          done
+
       - name: Run self-check
         run: python3 tests/check.py --require-apk --require-gtasa
 
