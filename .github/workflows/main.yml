@@ -1,0 +1,96 @@
+name: Build APK
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-apk-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-apk:
+    name: Build debug APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Make Gradle wrapper executable
+        run: chmod +x gradlew
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+          accept-android-sdk-licenses: true
+
+      - name: Accept SDK licenses and install build tools
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager --install \
+            'platform-tools' \
+            'platforms;android-35' \
+            'build-tools;35.0.0' \
+            'ndk;25.1.8937393' \
+            'cmake;3.22.1'
+
+      - name: Create local.properties
+        run: echo "sdk.dir=${ANDROID_HOME}" > local.properties
+
+      - name: Verify GTA:SA runtime files
+        run: |
+          test -s app/src/main/jniLibs/arm64-v8a/libGTASA.so
+          test -s app/src/main/jniLibs/armeabi-v7a/libGTASA.so
+          test -s app/src/main/jniLibs/armeabi-v7a/libImmEmulatorJ.so
+          test -s app/src/main/assets/assetfile.txt
+          ls -lh \
+            app/src/main/jniLibs/arm64-v8a/libGTASA.so \
+            app/src/main/jniLibs/armeabi-v7a/libGTASA.so \
+            app/src/main/jniLibs/armeabi-v7a/libImmEmulatorJ.so \
+            app/src/main/assets/assetfile.txt
+
+      - name: Fix case-sensitive Bass includes for Linux
+        run: |
+          sed -i 's/<bass\.h>/<Bass.h>/g; s/"bass\.h"/"Bass.h"/g' \
+            app/src/main/cpp/SAMPMOBILE/ClientSubsystems.cpp \
+            app/src/main/cpp/SAMPMOBILE/Game/AudioStream.cpp \
+            app/src/main/cpp/SAMPMOBILE/Voice/Playback.h \
+            app/src/main/cpp/SAMPMOBILE/Voice/Record.h \
+            app/src/main/cpp/SAMPMOBILE/Deps/Bass/bass.cpp
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build debug APK
+        run: ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: Run self-check
+        run: python3 tests/check.py --require-apk --require-gtasa
+
+      - name: Rename APK for the artifact
+        run: cp app/build/outputs/apk/debug/samp.apk samp-debug.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: launcherjs-debug-apk-${{ github.sha }}
+          path: samp-debug.apk
+          if-no-files-found: error
+          retention-days: 14
